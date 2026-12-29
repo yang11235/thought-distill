@@ -1,0 +1,50 @@
+{
+  "name": "thought-distill",
+  "version": "0.4.2",
+  "private": true,
+  "description": "采思（ThoughtDistill）- 在 ChatGPT / Gemini 对话中按段落 / 句子勾选干货、添加批注，并导出严格保真的 Markdown 笔记或 Agent 任务包，或直接发送任务到 WorkBuddy / DSH。",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yang11235/thought-distill.git"
+  },
+  "homepage": "https://github.com/yang11235/thought-distill#readme",
+  "bugs": {
+    "url": "https://github.com/yang11235/thought-distill/issues"
+  },
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "chatgpt",
+    "gemini",
+    "markdown",
+    "export",
+    "annotation",
+    "agent-pack"
+  ],
+  "type": "module",
+  "scripts": {
+    "dev": "vite build --config vite.content.config.ts --watch",
+    "build": "npm run typecheck && vite build --config vite.content.config.ts && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx scripts/smoke-test.ts",
+    "e2e": "tsx scripts/e2e/run-e2e.ts",
+    "preview:ui": "vite build --config scripts/preview/vite.preview.config.ts",
+    "package": "node scripts/package.mjs",
+    "icons": "node scripts/gen-icons.mjs"
+  },
+  "dependencies": {
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/jsdom": "^30.0.0",
+    "@types/turndown": "^5.0.6",
+    "jsdom": "^31.3.0",
+    "puppeteer-core": "^26.3.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

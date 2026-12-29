@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>采思 · 对话萃取与批注</title>
+    <style>
+      :root {
+        --bg: #ffffff;
+        --bg-soft: #f5f6fa;
+        --border: #e5e7eb;
+        --text: #1f2937;
+        --text-soft: #6b7280;
+        --text-faint: #9ca3af;
+        --accent: #6366f1;
+        --accent-strong: #4f46e5;
+        --accent-soft: rgba(99, 102, 241, 0.1);
+        --ok: #10b981;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #17181c;
+          --bg-soft: #1f2127;
+          --border: #2e313a;
+          --text: #e5e7eb;
+          --text-soft: #9ca3af;
+          --text-faint: #6b7280;
+          --accent: #818cf8;
+          --accent-strong: #a5b4fc;
+          --accent-soft: rgba(129, 140, 248, 0.16);
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        width: 340px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+          'Microsoft YaHei', sans-serif;
+        font-size: 13px;
+        line-height: 1.55;
+        -webkit-font-smoothing: antialiased;
+      }
+      .wrap {
+        padding: 16px 16px 12px;
+      }
+      .hero {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .logo {
+        width: 38px;
+        height: 38px;
+        flex: none;
+        border-radius: 11px;
+        background: linear-gradient(135deg, #6366f1, #8b5cf6);
+        color: #fff;
+        font-size: 18px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 6px 14px rgba(99, 102, 241, 0.32);
+      }
+      .title {
+        font-size: 16px;
+        font-weight: 700;
+        line-height: 1.25;
+      }
+      .title-en {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-faint);
+        letter-spacing: 0.01em;
+        margin-left: 2px;
+      }
+      .subtitle {
+        font-size: 11.5px;
+        color: var(--text-soft);
+        margin-top: 1px;
+      }
+      .version {
+        margin-left: auto;
+        font-size: 10.5px;
+        color: var(--text-faint);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 1px 7px;
+        align-self: flex-start;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .stat {
+        background: var(--bg-soft);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 9px 8px 8px;
+        text-align: center;
+      }
+      .stat-num {
+        font-size: 19px;
+        font-weight: 700;
+        line-height: 1.2;
+        color: var(--accent-strong);
+        font-variant-numeric: tabular-nums;
+      }
+      .stat-label {
+        font-size: 10.5px;
+        color: var(--text-soft);
+        margin-top: 2px;
+      }
+      .section-title {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: var(--text-soft);
+        margin: 14px 0 6px;
+      }
+      .platforms {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .platform {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 10px;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--bg-soft);
+      }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--ok);
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+        flex: none;
+      }
+      .platform-name {
+        font-weight: 600;
+        font-size: 12.5px;
+      }
+      .platform-host {
+        margin-left: auto;
+        font-size: 11px;
+        color: var(--text-faint);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .steps {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        counter-reset: step;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .steps li {
+        counter-increment: step;
+        position: relative;
+        padding-left: 24px;
+        font-size: 12px;
+        color: var(--text);
+      }
+      .steps li::before {
+        content: counter(step);
+        position: absolute;
+        left: 0;
+        top: 1px;
+        width: 17px;
+        height: 17px;
+        border-radius: 50%;
+        background: var(--accent-soft);
+        color: var(--accent-strong);
+        font-size: 10px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .steps code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11px;
+        background: var(--bg-soft);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 0 4px;
+      }
+      .recent {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .recent-item {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        padding: 6px 9px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .recent-tag {
+        flex: none;
+        font-size: 10px;
+        font-weight: 700;
+        color: var(--accent-strong);
+        background: var(--accent-soft);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+      .recent-title {
+        flex: 1 1 auto;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--text);
+      }
+      .recent-count {
+        flex: none;
+        color: var(--text-faint);
+        font-variant-numeric: tabular-nums;
+      }
+      .recent-empty {
+        font-size: 11.5px;
+        color: var(--text-faint);
+        padding: 2px 0;
+      }
+      .hidden {
+        display: none;
+      }
+      .footer {
+        margin-top: 14px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+        font-size: 10.5px;
+        color: var(--text-faint);
+        line-height: 1.6;
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+      }
+      .lock {
+        flex: none;
+        width: 14px;
+        height: 14px;
+        margin-top: 1px;
+        color: var(--ok);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="hero">
+        <div class="logo" aria-hidden="true">萃</div>
+        <div>
+          <div class="title">采思 <span class="title-en">ThoughtDistill</span></div>
+          <div class="subtitle">对话萃取与批注 · 阅读即筛选 · 严格保真导出</div>
+        </div>
+        <span class="version">v0.4.2</span>
+      </div>
+
+      <div class="stats" aria-label="本地统计">
+        <div class="stat">
+          <div class="stat-num" id="stat-conversations">–</div>
+          <div class="stat-label">已保存会话</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num" id="stat-items">–</div>
+          <div class="stat-label">已选片段</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num" id="stat-annotations">–</div>
+          <div class="stat-label">批注条数</div>
+        </div>
+      </div>
+
+      <div class="section-title">支持的平台</div>
+      <div class="platforms">
+        <div class="platform">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="platform-name">ChatGPT</span>
+          <span class="platform-host">chatgpt.com</span>
+        </div>
+        <div class="platform">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="platform-name">Gemini</span>
+          <span class="platform-host">gemini.google.com</span>
+        </div>
+      </div>
+
+      <div class="section-title">使用方式</div>
+      <ol class="steps">
+        <li>打开 ChatGPT 或 Gemini 的多轮对话页面。</li>
+        <li>点击右下角「开始选择」进入选择模式：直接点击段落、某一句或表格即可选中（气泡右侧可“全选本条”）；选完点「完成」退出并打开预览抽屉，点「取消」或按 <code>Esc</code> 仅退出不打开抽屉。空闲时点左侧统计胶囊可直接开合抽屉。</li>
+        <li>点击铅笔按钮添加批注，例如 <code>作为总论点</code>、<code>与第 5 轮合并</code>。</li>
+        <li>在抽屉里预览并导出 Clean MD / Agent Pack / JSON，或一键发送任务到 WorkBuddy / DSH。</li>
+      </ol>
+
+      <div class="section-title">最近保存的会话</div>
+      <div class="recent" id="recent">
+        <div class="recent-empty">暂无记录，去对话页勾选几段试试。</div>
+      </div>
+
+      <div class="footer">
+        <svg class="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="11" width="16" height="10" rx="2.5" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </svg>
+        <span>100% 本地运行：无账号、无后端、不发起任何外部网络请求。勾选与批注仅保存在本机 <code>chrome.storage.local</code>。</span>
+      </div>
+    </div>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

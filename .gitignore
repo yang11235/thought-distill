@@ -1,0 +1,11 @@
+node_modules/
+dist/
+release/
+scripts/preview/dist/
+scripts/preview/.chrome-profile/
+scripts/e2e/certs/
+.workbuddy-ai/
+*.miora
+*.log
+.DS_Store
+Thumbs.db

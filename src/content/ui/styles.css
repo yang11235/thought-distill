@@ -1,0 +1,391 @@
+/* ==========================================================================
+   ThoughtDistill —— 注入宿主页面的轻量样式
+   - 勾选控件 / 高亮框 / “全选本条”统一渲染在独立的 .td-overlay 覆盖层里（不向宿主内容元素内塞节点，
+     表格、代码块等任意元素都能正常挂控件）；
+   - 默认不显示任何常驻控件：点击浮窗进入选择模式（<html data-td-selecting="true">）后才显示；
+   - 抽屉 UI 位于 Shadow DOM，不在此文件。
+   ========================================================================== */
+
+/* ---------- 选择模式：正文可点击选取 ---------- */
+html[data-td-selecting='true'] .td-block {
+  cursor: pointer !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+html[data-td-selecting='true'] .td-block .td-annotation-box,
+html[data-td-selecting='true'] .td-block .td-annotation-box * {
+  cursor: auto !important;
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}
+
+/* ---------- 覆盖层 ----------
+   固定在视口坐标系（position: fixed），由脚本按 getBoundingClientRect 的视口坐标定位并在滚动时重排：
+   ChatGPT / Gemini 的滚动发生在内部 overflow 容器里，window.scrollY 恒为 0，不能用文档绝对坐标。 */
+.td-overlay {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  z-index: 2147480000 !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif !important;
+  line-height: 1 !important;
+  letter-spacing: normal !important;
+  text-align: left !important;
+}
+
+/* ---------- 勾选高亮框（柔和背景 + 左侧强调色边框） ---------- */
+.td-overlay .td-mark {
+  position: absolute;
+  display: block;
+  box-sizing: border-box;
+  border-radius: 6px;
+  pointer-events: none;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.td-overlay .td-mark.td-selected {
+  background-color: rgba(99, 102, 241, 0.09);
+  box-shadow: inset 3px 0 0 0 #6366f1;
+}
+
+/* 选择模式下的悬停预览框：明确指出“点这一句 / 这一段”会选中哪一块 */
+.td-overlay .td-hover-mark {
+  position: absolute;
+  display: none;
+  box-sizing: border-box;
+  border-radius: 6px;
+  pointer-events: none;
+  background: rgba(99, 102, 241, 0.06);
+  outline: 1.5px dashed rgba(99, 102, 241, 0.55);
+  outline-offset: -1px;
+}
+
+.td-overlay .td-hover-mark.is-on {
+  display: block;
+}
+
+/* ---------- 勾选控件：仅选择模式下显示，横向一行（大尺寸、更精致） ---------- */
+.td-overlay .td-controls,
+.td-overlay .td-turn-actions {
+  display: none !important;
+}
+
+html[data-td-selecting='true'] .td-overlay .td-controls {
+  display: flex !important;
+}
+
+html[data-td-selecting='true'] .td-overlay .td-turn-actions {
+  display: flex !important;
+}
+
+.td-overlay .td-controls {
+  position: absolute;
+  box-sizing: border-box;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.td-overlay .td-controls .td-check,
+.td-overlay .td-controls .td-annotate {
+  all: unset !important;
+  box-sizing: border-box !important;
+  width: 22px !important;
+  height: 22px !important;
+  flex: none !important;
+  border-radius: 7px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  position: relative !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  font-family: inherit !important;
+  background: rgba(255, 255, 255, 0.97) !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.08) !important;
+  transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease !important;
+}
+
+.td-overlay .td-controls .td-check {
+  border: 1.5px solid #9ca3af !important;
+}
+
+.td-overlay .td-controls .td-check:hover {
+  border-color: #6366f1 !important;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.28), 0 0 0 1px rgba(99, 102, 241, 0.2) !important;
+  transform: scale(1.06);
+}
+
+.td-overlay .td-controls .td-check.td-checked {
+  background: #6366f1 !important;
+  border-color: #6366f1 !important;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.36) !important;
+}
+
+.td-overlay .td-controls .td-check.td-checked::after {
+  content: '';
+  display: block;
+  width: 6px;
+  height: 11px;
+  border: solid #ffffff;
+  border-width: 0 2.2px 2.2px 0;
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+
+.td-overlay .td-controls .td-annotate {
+  border: 1px solid #d1d5db !important;
+  color: #6b7280 !important;
+}
+
+.td-overlay .td-controls .td-annotate:hover {
+  color: #4f46e5 !important;
+  border-color: #818cf8 !important;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.24), 0 0 0 1px rgba(99, 102, 241, 0.18) !important;
+}
+
+.td-overlay .td-controls .td-annotate.td-has-annotation {
+  color: #ffffff !important;
+  background: #f59e0b !important;
+  border-color: #f59e0b !important;
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.35) !important;
+}
+
+.td-overlay .td-controls .td-annotate.td-hidden {
+  display: none !important;
+}
+
+.td-overlay .td-controls .td-annotate svg {
+  width: 12px !important;
+  height: 12px !important;
+  display: block !important;
+}
+
+/* ---------- “全选本条 / 取消本条” ---------- */
+.td-overlay .td-turn-actions {
+  position: absolute;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  pointer-events: auto;
+  white-space: nowrap !important;
+  z-index: 1;
+}
+
+.td-overlay .td-turn-actions .td-turn-btn {
+  all: unset !important;
+  box-sizing: border-box !important;
+  display: inline-block !important;
+  font-family: inherit !important;
+  font-size: 11.5px !important;
+  line-height: 1 !important;
+  font-weight: 600 !important;
+  padding: 5px 10px !important;
+  border-radius: 999px !important;
+  border: 1px solid #d1d5db !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  color: #4b5563 !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12) !important;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease !important;
+}
+
+.td-overlay .td-turn-actions .td-turn-btn:hover {
+  color: #4f46e5 !important;
+  border-color: #818cf8 !important;
+  background: #eef2ff !important;
+}
+
+.td-overlay .td-turn-actions .td-turn-btn.td-all-selected {
+  color: #4f46e5 !important;
+  border-color: #818cf8 !important;
+  background: #eef2ff !important;
+}
+
+.td-overlay .td-turn-actions .td-turn-count {
+  font-size: 10.5px !important;
+  line-height: 1 !important;
+  color: #6b7280 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 内联批注框（插入在被勾选段落正下方） ---------- */
+.td-annotation-box {
+  position: relative !important;
+  box-sizing: border-box !important;
+  display: block !important;
+  margin: 6px 0 12px 0 !important;
+  padding: 8px 10px 8px 10px !important;
+  border-radius: 8px !important;
+  border: 1px solid rgba(99, 102, 241, 0.35) !important;
+  background: rgba(99, 102, 241, 0.06) !important;
+  text-align: left !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif !important;
+  line-height: 1.4 !important;
+  letter-spacing: normal !important;
+  z-index: 5;
+}
+
+.td-annotation-box .td-annotation-label {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: #6366f1 !important;
+  margin: 0 0 4px 0 !important;
+  letter-spacing: 0.02em !important;
+}
+
+.td-annotation-box .td-annotation-input {
+  display: block !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  min-height: 38px !important;
+  margin: 0 !important;
+  padding: 6px 8px !important;
+  border-radius: 6px !important;
+  border: 1px solid #d1d5db !important;
+  background: #ffffff !important;
+  color: #111827 !important;
+  font-family: inherit !important;
+  font-size: 13px !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+  resize: vertical !important;
+  outline: none !important;
+  box-shadow: none !important;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease !important;
+}
+
+.td-annotation-box .td-annotation-input::placeholder {
+  color: #9ca3af !important;
+  opacity: 1 !important;
+}
+
+.td-annotation-box .td-annotation-input:focus {
+  border-color: #818cf8 !important;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16) !important;
+}
+
+.td-annotation-box .td-annotation-footer {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  margin-top: 5px !important;
+}
+
+.td-annotation-box .td-annotation-hint {
+  font-size: 11px !important;
+  color: #6b7280 !important;
+}
+
+.td-annotation-box .td-annotation-done {
+  all: unset !important;
+  box-sizing: border-box !important;
+  font-family: inherit !important;
+  font-size: 11px !important;
+  line-height: 1 !important;
+  font-weight: 600 !important;
+  padding: 5px 10px !important;
+  border-radius: 6px !important;
+  background: #6366f1 !important;
+  color: #ffffff !important;
+  cursor: pointer !important;
+  transition: background-color 0.12s ease !important;
+}
+
+.td-annotation-box .td-annotation-done:hover {
+  background: #4f46e5 !important;
+}
+
+/* ---------- 暗色主题 ---------- */
+@media (prefers-color-scheme: dark) {
+  .td-overlay .td-mark.td-selected {
+    background-color: rgba(129, 140, 248, 0.16);
+    box-shadow: inset 3px 0 0 0 #818cf8;
+  }
+
+  .td-overlay .td-hover-mark {
+    background: rgba(129, 140, 248, 0.12);
+    outline-color: rgba(165, 180, 252, 0.65);
+  }
+
+  .td-overlay .td-controls .td-check,
+  .td-overlay .td-controls .td-annotate {
+    background: rgba(24, 24, 32, 0.94) !important;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
+  }
+
+  .td-overlay .td-controls .td-check {
+    border-color: #6b7280 !important;
+  }
+
+  .td-overlay .td-controls .td-check:hover {
+    border-color: #818cf8 !important;
+  }
+
+  .td-overlay .td-controls .td-check.td-checked {
+    background: #6366f1 !important;
+    border-color: #6366f1 !important;
+  }
+
+  .td-overlay .td-controls .td-annotate {
+    border-color: #4b5563 !important;
+    color: #9ca3af !important;
+  }
+
+  .td-overlay .td-controls .td-annotate:hover {
+    color: #a5b4fc !important;
+    border-color: #818cf8 !important;
+  }
+
+  .td-overlay .td-turn-actions .td-turn-btn {
+    border-color: #4b5563 !important;
+    background: rgba(24, 24, 32, 0.94) !important;
+    color: #cbd5e1 !important;
+  }
+
+  .td-overlay .td-turn-actions .td-turn-btn:hover,
+  .td-overlay .td-turn-actions .td-turn-btn.td-all-selected {
+    color: #c7d2fe !important;
+    border-color: #818cf8 !important;
+    background: rgba(99, 102, 241, 0.22) !important;
+  }
+
+  .td-overlay .td-turn-actions .td-turn-count {
+    color: #9ca3af !important;
+  }
+
+  .td-annotation-box {
+    border-color: rgba(129, 140, 248, 0.45) !important;
+    background: rgba(129, 140, 248, 0.1) !important;
+  }
+
+  .td-annotation-box .td-annotation-label {
+    color: #a5b4fc !important;
+  }
+
+  .td-annotation-box .td-annotation-input {
+    border-color: #4b5563 !important;
+    background: #17181c !important;
+    color: #e5e7eb !important;
+  }
+
+  .td-annotation-box .td-annotation-input::placeholder {
+    color: #6b7280 !important;
+  }
+
+  .td-annotation-box .td-annotation-hint {
+    color: #9ca3af !important;
+  }
+}
