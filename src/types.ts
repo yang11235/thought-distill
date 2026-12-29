@@ -60,6 +60,24 @@ export interface SelectedItem {
   content_md: string;
   annotation: string;
   selected_at: number;
+  /**
+   * 拖动选取的“部分文字”片段：记录来源块 id 与在块元素纯文本（textContent）中的字符区间 `[range_start, range_end)`。
+   * 整段勾选的片段不带这些字段。
+   */
+  source_block_id?: string;
+  range_start?: number;
+  range_end?: number;
+}
+
+/** 是否为拖动选取的文字区间片段 */
+export function isRangeItem(
+  item: SelectedItem,
+): item is SelectedItem & { source_block_id: string; range_start: number; range_end: number } {
+  return (
+    typeof item.source_block_id === 'string' &&
+    typeof item.range_start === 'number' &&
+    typeof item.range_end === 'number'
+  );
 }
 
 /** 导出元信息（JSON 导出 `meta` 字段） */

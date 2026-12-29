@@ -1,3 +1,4 @@
+import { isRangeItem } from '../../types';
 import type {
   BlockDescriptor,
   ConversationState,
@@ -6,7 +7,7 @@ import type {
   SelectedItem,
   TurnDescriptor,
 } from '../../types';
-import { lineClientRects, lineIndexAtPoint, type BaseAdapter } from '../adapters/base';
+import { getLineRanges, lineClientRects, lineIndexAtPoint, type BaseAdapter } from '../adapters/base';
 import type { FloatingDrawer, DrawerView } from '../ui/floating-drawer';
 import { MarkdownBuilder } from './markdown-builder';
 import { SelectionStorage, sortItems } from './storage';
@@ -148,6 +149,12 @@ export class SelectionEngine {
   private marks = new Map<string, HTMLElement>();
   private controls = new Map<string, HTMLElement>();
   private turnBars = new Map<number, HTMLElement>();
+  /** 拖动摘录片段的高亮容器（每个摘录一组按行拆分的矩形） */
+  private rangeGroups = new Map<string, HTMLElement>();
+  /** 鼠标按下位置：用于区分“点击整段”与“拖动选部分文字” */
+  private dragState: { x: number; y: number; moved: boolean } | null = null;
+  /** 拖动结束后浏览器仍可能派发一次 click：在此时间前忽略点击，避免误把整段取消 / 选中 */
+  private suppressClickUntil = 0;
   private selectionMode = false;
   private hoverRaf: number | null = null;
   private scrollRaf: number | null = null;
@@ -179,8 +186,12 @@ export class SelectionEngine {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') void this.flushSave();
     });
-    // 选择模式下：点击段落 / 句子本体即选中（捕获阶段拦截，避免触发宿主页面链接跳转等行为）
+    // 选择模式下：点击段落 / 句子本体即选中；按住拖动则只选中拖过的文字（捕获阶段处理）
     document.addEventListener('click', this.handleDocumentClick, true);
+    document.addEventListener('mousedown', this.handleMouseDown, true);
+    document.addEventListener('mousemove', this.handleMouseMove, true);
+    document.addEventListener('mouseup', this.handleMouseUp, true);
+    document.addEventListener('dblclick', this.handleDoubleClick, true);
     document.addEventListener('pointermove', this.handlePointerMove, true);
     document.addEventListener('keydown', this.handleKeyDown, true);
   }
@@ -266,8 +277,12 @@ export class SelectionEngine {
     if (this.selectionMode === enabled) return;
     this.selectionMode = enabled;
     if (enabled) document.documentElement.setAttribute('data-td-selecting', 'true');
-    else document.documentElement.removeAttribute('data-td-selecting');
-    if (!enabled) this.hideHoverMark();
+    else {
+      document.documentElement.removeAttribute('data-td-selecting');
+      this.dragState = null;
+      window.getSelection()?.removeAllRanges();
+      this.hideHoverMark();
+    }
     this.layoutOverlay();
     this.pushDrawerState('full');
   }
@@ -442,6 +457,7 @@ export class SelectionEngine {
     this.marks.clear();
     this.controls.clear();
     this.turnBars.clear();
+    this.rangeGroups.clear();
 
     const hover = document.createElement('div');
     hover.className = 'td-hover-mark';
@@ -482,42 +498,91 @@ export class SelectionEngine {
       frag.appendChild(mark);
       this.marks.set(block.id, mark);
 
-      const controls = document.createElement('span');
-      controls.className = 'td-controls';
-      controls.dataset.tdUi = 'true';
-      controls.dataset.tdFor = block.id;
-
-      const check = document.createElement('button');
-      check.type = 'button';
-      check.className = 'td-check';
-      check.dataset.tdUi = 'true';
-      check.setAttribute('role', 'checkbox');
-      check.setAttribute('aria-label', '选择此段');
-      check.title = '选择此段（纳入导出）';
-      check.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.toggleBlock(block.id);
-      });
-
-      const annotate = document.createElement('button');
-      annotate.type = 'button';
-      annotate.className = 'td-annotate td-hidden';
-      annotate.dataset.tdUi = 'true';
-      annotate.appendChild(createPencilIcon());
-      annotate.title = '添加批注';
-      annotate.setAttribute('aria-label', '添加或编辑批注');
-      annotate.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.openAnnotationBox(block.id);
-      });
-
-      controls.append(check, annotate);
+      const controls = this.buildControls(block.id, false);
       frag.appendChild(controls);
       this.controls.set(block.id, controls);
     }
     overlay.replaceChildren(frag);
+    // 拖动摘录片段的高亮与控件（按已保存的字符区间重建）
+    this.syncRangeOverlay();
+  }
+
+  /** 构造一块内容的高亮控制条（勾选框 + 铅笔），整段与拖动摘录共用 */
+  private buildControls(id: string, checked: boolean): HTMLElement {
+    const controls = document.createElement('span');
+    controls.className = 'td-controls';
+    controls.dataset.tdUi = 'true';
+    controls.dataset.tdFor = id;
+
+    const check = document.createElement('button');
+    check.type = 'button';
+    check.className = checked ? 'td-check td-checked' : 'td-check';
+    check.dataset.tdUi = 'true';
+    check.setAttribute('role', 'checkbox');
+    check.setAttribute('aria-checked', checked ? 'true' : 'false');
+    check.setAttribute('aria-label', '选择此段');
+    check.title = checked ? '取消选择此段' : '选择此段（纳入导出）';
+    check.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.toggleTarget(id);
+    });
+
+    const annotate = document.createElement('button');
+    annotate.type = 'button';
+    annotate.className = checked ? 'td-annotate' : 'td-annotate td-hidden';
+    annotate.dataset.tdUi = 'true';
+    annotate.appendChild(createPencilIcon());
+    annotate.title = '添加批注';
+    annotate.setAttribute('aria-label', '添加或编辑批注');
+    annotate.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.openAnnotationBox(id);
+    });
+
+    controls.append(check, annotate);
+    return controls;
+  }
+
+  /** 切换任意目标（整段块或拖动摘录片段）的选中状态 */
+  private toggleTarget(id: string): void {
+    if (this.blocks.has(id)) this.toggleBlock(id);
+    else this.removeItems([id]);
+  }
+
+  /**
+   * 同步拖动摘录片段的覆盖层 DOM：
+   * 每条摘录对应一个 .td-range-group（内部按行放高亮矩形）与一条控制条；
+   * 片段被移除 / 来源块不在页面上时同步清理。
+   */
+  private syncRangeOverlay(): void {
+    const overlay = this.overlay;
+    if (!overlay) return;
+    const wanted = new Set<string>();
+    for (const item of this.state.items) {
+      if (!isRangeItem(item)) continue;
+      const block = this.blocks.get(item.source_block_id);
+      if (!block || !block.element.isConnected) continue;
+      wanted.add(item.id);
+      if (this.rangeGroups.has(item.id)) continue;
+      const group = document.createElement('div');
+      group.className = 'td-range-group';
+      group.dataset.tdUi = 'true';
+      group.dataset.tdFor = item.id;
+      overlay.appendChild(group);
+      this.rangeGroups.set(item.id, group);
+      const controls = this.buildControls(item.id, true);
+      overlay.appendChild(controls);
+      this.controls.set(item.id, controls);
+    }
+    for (const [id, group] of Array.from(this.rangeGroups)) {
+      if (wanted.has(id)) continue;
+      group.remove();
+      this.rangeGroups.delete(id);
+      this.controls.get(id)?.remove();
+      this.controls.delete(id);
+    }
   }
 
   private syncAllUi(): void {
@@ -555,6 +620,26 @@ export class SelectionEngine {
       if (annotate) {
         const hasAnnotation = Boolean(item && item.annotation.trim());
         annotate.classList.toggle('td-hidden', !item && !hasAnnotation);
+        annotate.classList.toggle('td-has-annotation', hasAnnotation);
+        annotate.title = hasAnnotation ? '编辑批注（已有批注）' : '添加批注';
+      }
+    }
+
+    // 拖动摘录片段的控制条：始终勾选，铅笔常显，有批注时高亮
+    for (const item of this.state.items) {
+      if (!isRangeItem(item)) continue;
+      const controls = this.controls.get(item.id);
+      if (!controls) continue;
+      const check = controls.querySelector<HTMLElement>('.td-check');
+      if (check) {
+        check.setAttribute('aria-checked', 'true');
+        check.classList.add('td-checked');
+        check.title = '取消选择此摘录';
+      }
+      const annotate = controls.querySelector<HTMLElement>('.td-annotate');
+      if (annotate) {
+        const hasAnnotation = Boolean(item.annotation.trim());
+        annotate.classList.remove('td-hidden');
         annotate.classList.toggle('td-has-annotation', hasAnnotation);
         annotate.title = hasAnnotation ? '编辑批注（已有批注）' : '添加批注';
       }
@@ -797,6 +882,73 @@ export class SelectionEngine {
       this.applyBox(controls, left, top, w, h);
       placed.push({ left, top, right: left + w, bottom: top + h, width: w, height: h });
     }
+
+    // 4) 拖动摘录片段：按字符区间重算 Range 的每行矩形，裁剪到可视区并定位控件
+    for (const item of this.state.items) {
+      if (!isRangeItem(item)) continue;
+      const group = this.rangeGroups.get(item.id);
+      const controls = this.controls.get(item.id);
+      if (!group) continue;
+      const block = this.blocks.get(item.source_block_id);
+      if (!block || !block.element.isConnected) {
+        this.setOverlayHidden(group, true);
+        if (controls) this.setOverlayHidden(controls, true);
+        continue;
+      }
+      const range = rangeForOffsets(block.element, item.range_start, item.range_end);
+      const clip = this.clipRectFor(block.element, clipCache, viewport);
+      const rects = range && typeof range.getClientRects === 'function' ? Array.from(range.getClientRects()) : [];
+      const pieces: HTMLElement[] = [];
+      let bounds: LayoutRect | null = null;
+      for (const rect of rects) {
+        if (rect.width <= 0 && rect.height <= 0) continue;
+        const visible = this.intersectRect(this.toLayoutRect(rect), clip);
+        if (!visible || visible.width < 0.5 || visible.height < 0.5) continue;
+        const piece = document.createElement('div');
+        piece.className = 'td-range-rect';
+        piece.dataset.tdUi = 'true';
+        piece.style.left = `${visible.left}px`;
+        piece.style.top = `${visible.top}px`;
+        piece.style.width = `${visible.width}px`;
+        piece.style.height = `${visible.height}px`;
+        pieces.push(piece);
+        bounds = bounds ? unionRects(bounds, visible) : visible;
+      }
+      group.replaceChildren(...pieces);
+      if (pieces.length === 0 || !bounds) {
+        this.setOverlayHidden(group, true);
+        if (controls) this.setOverlayHidden(controls, true);
+        continue;
+      }
+      this.setOverlayHidden(group, false);
+      if (!controls) continue;
+      const w = controls.offsetWidth || CONTROL_ROW_WIDTH;
+      const h = controls.offsetHeight || CONTROL_ROW_HEIGHT;
+      const isUser = item.role === 'user';
+      const preferLeft = isUser ? bounds.left - 18 - w : bounds.right + 8;
+      const insideLeft = isUser ? bounds.left + 6 : bounds.right - w - 6;
+      const fits = isUser ? preferLeft >= 4 : preferLeft + w <= viewportRight - 4;
+      const left = fits ? preferLeft : insideLeft;
+      let top = bounds.top + Math.max(0, (bounds.height - h) / 2);
+      let guard = 0;
+      while (guard < 80) {
+        const candidate: LayoutRect = { left, top, right: left + w, bottom: top + h, width: w, height: h };
+        const hit = placed.find(
+          (rect) =>
+            candidate.left < rect.right + 2 &&
+            candidate.right + 2 > rect.left &&
+            candidate.top < rect.bottom + 2 &&
+            candidate.bottom + 2 > rect.top,
+        );
+        if (!hit) break;
+        top = hit.bottom + 2;
+        guard += 1;
+      }
+      top = Math.max(2, top);
+      this.setOverlayHidden(controls, false);
+      this.applyBox(controls, left, top, w, h);
+      placed.push({ left, top, right: left + w, bottom: top + h, width: w, height: h });
+    }
   }
 
   /** 覆盖层子元素显隐：用内联 !important 压过选择模式下 CSS 的 display:flex !important */
@@ -833,7 +985,15 @@ export class SelectionEngine {
     if (!this.selectionMode) return;
     if (event.button !== 0) return;
     const target = event.target as Element | null;
+    // 插件自己的控件（复选框 / 完成 / 取消 / 抽屉等）始终放行，不受拖动后的点击抑制影响
     if (target?.closest?.('[data-td-ui="true"], .td-annotation-box')) return;
+    // 刚结束一次拖动选取：忽略浏览器补发的 click，避免误切整段
+    if (Date.now() < this.suppressClickUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      return;
+    }
     const block = this.blockAtPoint(target, event.clientX, event.clientY);
     if (!block) return;
     event.preventDefault();
@@ -842,8 +1002,150 @@ export class SelectionEngine {
     this.toggleBlock(block.id);
   };
 
+  // ---------------------------------------------------------------- 拖动选取部分文字
+  private readonly handleMouseDown = (event: MouseEvent): void => {
+    if (!this.selectionMode || event.button !== 0) return;
+    const target = event.target as Element | null;
+    if (target?.closest?.('[data-td-ui="true"], .td-annotation-box')) return;
+    this.dragState = { x: event.clientX, y: event.clientY, moved: false };
+  };
+
+  private readonly handleMouseMove = (event: MouseEvent): void => {
+    if (!this.dragState) return;
+    if (Math.abs(event.clientX - this.dragState.x) > 4 || Math.abs(event.clientY - this.dragState.y) > 4) {
+      this.dragState.moved = true;
+      this.hideHoverMark();
+    }
+  };
+
+  private readonly handleMouseUp = (event: MouseEvent): void => {
+    const drag = this.dragState;
+    this.dragState = null;
+    if (!this.selectionMode || !drag || !drag.moved) return;
+    // 拖动结束后浏览器仍可能派发一次 click：短时间内忽略，避免整段被再次切换
+    this.suppressClickUntil = Date.now() + 400;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+    const spans = this.collectRangeSpans(selection.getRangeAt(0));
+    selection.removeAllRanges();
+    this.hideHoverMark();
+    if (spans.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.addRangeSpans(spans);
+  };
+
+  /** 双击选词同样按“拖动选取的部分”处理，而不是切换整段 */
+  private readonly handleDoubleClick = (event: MouseEvent): void => {
+    if (!this.selectionMode) return;
+    const target = event.target as Element | null;
+    if (target?.closest?.('[data-td-ui="true"], .td-annotation-box')) return;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+    const spans = this.collectRangeSpans(selection.getRangeAt(0));
+    if (spans.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    selection.removeAllRanges();
+    this.suppressClickUntil = Date.now() + 250;
+    this.hideHoverMark();
+    this.addRangeSpans(spans);
+  };
+
+  /** 把当前文字选区拆成各内容块内的字符区间（跨块拖动会按块 / 按行分别生成摘录） */
+  private collectRangeSpans(range: Range): TextSpan[] {
+    const hosts = new Set<HTMLElement>();
+    for (const el of this.elementBlocks.keys()) {
+      if (!el.isConnected) continue;
+      try {
+        if (range.intersectsNode(el)) hosts.add(el);
+      } catch {
+        // 忽略跨文档等异常节点
+      }
+    }
+    if (hosts.size === 0) return [];
+    // 只保留最内层宿主：避免父列表项把子列表项的文字重复摘一遍
+    const innermost = Array.from(hosts).filter((el) => !Array.from(hosts).some((other) => other !== el && el.contains(other)));
+    const spans: TextSpan[] = [];
+    for (const host of innermost) {
+      const blocks = this.elementBlocks.get(host) ?? [];
+      if (blocks.length === 0) continue;
+      const full = host.textContent ?? '';
+      const total = full.length;
+      if (total === 0) continue;
+      let start = 0;
+      let end = total;
+      if (host.contains(range.startContainer)) start = textOffsetIn(host, range.startContainer, range.startOffset);
+      if (host.contains(range.endContainer)) end = textOffsetIn(host, range.endContainer, range.endOffset);
+      if (end <= start) continue;
+
+      if (blocks.length === 1) {
+        const span = trimSpan(full, blocks[0], start, end);
+        if (span) spans.push(span);
+        continue;
+      }
+      if (blocks.every((block) => block.lineIndex !== undefined)) {
+        const lineRanges = lineTextRanges(host);
+        for (const block of blocks) {
+          const line = lineRanges[block.lineIndex ?? 0];
+          if (!line) continue;
+          const s = Math.max(start, line.start);
+          const e = Math.min(end, line.end);
+          if (e <= s) continue;
+          const span = trimSpan(full, block, s, e);
+          if (span) spans.push(span);
+        }
+        continue;
+      }
+      const block = blocks.find((b) => b.lineIndex === undefined) ?? blocks[0];
+      const span = trimSpan(full, block, start, end);
+      if (span) spans.push(span);
+    }
+    return spans;
+  }
+
+  /** 把拖动选中的文字区间写入已选片段：整段已选则替换为部分摘录；同块重叠的旧摘录被新摘录替换 */
+  private addRangeSpans(spans: TextSpan[]): void {
+    if (spans.length === 0) return;
+    const removeIds = new Set<string>();
+    const additions: SelectedItem[] = [];
+    for (const span of spans) {
+      const block = span.block;
+      const text = span.text.trim();
+      if (!text) continue;
+      const id = `${block.id}::r${span.start}-${span.end}`;
+      // 整段已选时拖动其中一部分：无论该摘录是否已存在，都要把整段替换掉
+      if (this.isSelected(block.id)) removeIds.add(block.id);
+      if (this.state.items.some((item) => item.id === id)) continue;
+      for (const item of this.state.items) {
+        if (!isRangeItem(item) || item.source_block_id !== block.id) continue;
+        if (span.start < item.range_end && span.end > item.range_start) removeIds.add(item.id);
+      }
+      additions.push({
+        id,
+        turn_index: block.turnIndex,
+        role: block.role,
+        type: block.type,
+        content_md: text,
+        annotation: '',
+        selected_at: Date.now(),
+        source_block_id: block.id,
+        range_start: span.start,
+        range_end: span.end,
+      });
+    }
+    if (removeIds.size === 0 && additions.length === 0) return;
+    if (removeIds.size > 0) {
+      this.state.items = this.state.items.filter((item) => !removeIds.has(item.id));
+      removeIds.forEach((id) => this.findAnnotationBox(id)?.remove());
+    }
+    this.state.items.push(...additions);
+    this.afterSelectionChange();
+  }
+
   private readonly handlePointerMove = (event: PointerEvent): void => {
     if (!this.selectionMode) return;
+    if (this.dragState) return;
     const target = event.target;
     const x = event.clientX;
     const y = event.clientY;
@@ -891,9 +1193,17 @@ export class SelectionEngine {
     const blockElements = new Set<HTMLElement>();
     blocks.forEach((block) => blockElements.add(block.element));
 
+    const rangeIds = new Set(
+      this.state.items.filter((item) => isRangeItem(item) && blocks.has(item.source_block_id)).map((item) => item.id),
+    );
     document.querySelectorAll<HTMLElement>('.td-annotation-box').forEach((box) => {
       const id = box.dataset.tdFor;
-      const block = id ? blocks.get(id) : undefined;
+      if (!id) {
+        box.remove();
+        return;
+      }
+      if (rangeIds.has(id)) return;
+      const block = blocks.get(id);
       if (!block || !block.element.isConnected) box.remove();
     });
 
@@ -1013,14 +1323,20 @@ export class SelectionEngine {
     const blocks = this.turnBlocks(turnIndex);
     if (blocks.length === 0) return;
     const allSelected = blocks.every((block) => this.isSelected(block.id));
+    const rangeIds = this.state.items
+      .filter((item) => isRangeItem(item) && item.turn_index === turnIndex)
+      .map((item) => item.id);
     if (allSelected) {
-      this.removeItems(blocks.map((block) => block.id));
+      this.removeItems([...blocks.map((block) => block.id), ...rangeIds]);
     } else {
+      // 选中整条时，部分摘录已被整段覆盖，移除避免重复
+      if (rangeIds.length > 0) this.removeItems(rangeIds);
       this.addBlocks(blocks.filter((block) => !this.isSelected(block.id)).map((block) => block.id));
     }
   }
 
   private afterSelectionChange(): void {
+    this.syncRangeOverlay();
     this.syncAllUi();
     this.layoutOverlay();
     this.pushDrawerState('full');
@@ -1065,7 +1381,10 @@ export class SelectionEngine {
    * 同一个元素拆出的多个行块 / 相邻块各自的批注框按顺序依次插在元素之后，不互相覆盖。
    */
   openAnnotationBox(id: string): void {
-    const block = this.blocks.get(id);
+    const itemForRange = this.getItem(id);
+    const block =
+      this.blocks.get(id) ??
+      (itemForRange && isRangeItem(itemForRange) ? this.blocks.get(itemForRange.source_block_id) : undefined);
     if (!block) return;
 
     const existing = this.findAnnotationBox(id);
@@ -1335,6 +1654,7 @@ export class SelectionEngine {
     this.marks.clear();
     this.controls.clear();
     this.turnBars.clear();
+    this.rangeGroups.clear();
     if (this.overlay) this.overlay.textContent = '';
     this.hideHoverMark();
   }
@@ -1345,6 +1665,125 @@ function localDateStamp(): string {
   const now = new Date();
   const pad = (value: number): string => String(value).padStart(2, '0');
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+interface TextSpan {
+  block: BlockDescriptor;
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** 元素内参与选区 / 摘录计算的文本节点（排除插件注入的 UI 与批注框） */
+function collectTextNodes(root: HTMLElement): Text[] {
+  // 4 === NodeFilter.SHOW_TEXT（jsdom 测试环境未必暴露全局 NodeFilter）
+  const walker = root.ownerDocument.createTreeWalker(root, 4);
+  const nodes: Text[] = [];
+  let node = walker.nextNode();
+  while (node) {
+    const text = node as Text;
+    if (text.length > 0 && !text.parentElement?.closest('[data-td-ui="true"], .td-annotation-box')) {
+      nodes.push(text);
+    }
+    node = walker.nextNode();
+  }
+  return nodes;
+}
+
+/** 选区边界在 root 纯文本中的字符偏移 */
+function textOffsetIn(root: HTMLElement, container: Node, offset: number): number {
+  const nodes = collectTextNodes(root);
+  if (container.nodeType === Node.TEXT_NODE) {
+    let total = 0;
+    for (const text of nodes) {
+      if (text === container) return total + Math.min(Math.max(offset, 0), text.length);
+      total += text.length;
+    }
+    return total;
+  }
+  const boundary = root.ownerDocument.createRange();
+  try {
+    boundary.setStart(container, offset);
+    boundary.collapse(true);
+  } catch {
+    return 0;
+  }
+  let total = 0;
+  for (const text of nodes) {
+    try {
+      if (typeof boundary.comparePoint === 'function' && boundary.comparePoint(text, 0) >= 0) return total;
+    } catch {
+      // 比较失败时退回累加
+    }
+    total += text.length;
+  }
+  return total;
+}
+
+/** 按字符区间 [start, end) 在 root 内构造 DOM Range（用于高亮与取文字） */
+function rangeForOffsets(root: HTMLElement, start: number, end: number): Range | null {
+  const nodes = collectTextNodes(root);
+  let total = 0;
+  let startNode: Text | null = null;
+  let startOffset = 0;
+  let endNode: Text | null = null;
+  let endOffset = 0;
+  for (const text of nodes) {
+    const next = total + text.length;
+    if (!startNode && start <= next) {
+      startNode = text;
+      startOffset = Math.max(0, start - total);
+    }
+    if (!endNode && end <= next) {
+      endNode = text;
+      endOffset = Math.max(0, end - total);
+    }
+    total = next;
+    if (startNode && endNode) break;
+  }
+  if (!startNode || !endNode) return null;
+  const range = root.ownerDocument.createRange();
+  try {
+    range.setStart(startNode, startOffset);
+    range.setEnd(endNode, endOffset);
+  } catch {
+    return null;
+  }
+  return range;
+}
+
+/** 行块元素每一行在元素纯文本中的字符区间 */
+function lineTextRanges(el: HTMLElement): { start: number; end: number }[] {
+  const ranges = getLineRanges(el);
+  const result: { start: number; end: number }[] = [];
+  let cursor = 0;
+  for (const range of ranges) {
+    let length = 0;
+    for (let i = range.start; i < range.end; i += 1) {
+      length += el.childNodes[i]?.textContent?.length ?? 0;
+    }
+    result.push({ start: cursor, end: cursor + length });
+    cursor += length;
+  }
+  return result;
+}
+
+/** 去掉区间首尾空白，空区间返回 null */
+function trimSpan(full: string, block: BlockDescriptor, start: number, end: number): TextSpan | null {
+  let s = Math.max(0, Math.min(start, full.length));
+  let e = Math.max(s, Math.min(end, full.length));
+  while (s < e && /\s/.test(full[s] ?? '')) s += 1;
+  while (e > s && /\s/.test(full[e - 1] ?? '')) e -= 1;
+  if (e <= s) return null;
+  return { block, start: s, end: e, text: full.slice(s, e) };
+}
+
+function unionRects(a: LayoutRect, b: LayoutRect): LayoutRect {
+  const left = Math.min(a.left, b.left);
+  const top = Math.min(a.top, b.top);
+  const right = Math.max(a.right, b.right);
+  const bottom = Math.max(a.bottom, b.bottom);
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
 /**

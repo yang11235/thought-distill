@@ -10,20 +10,28 @@ export function conversationKey(platform: Platform, conversationId: string): str
   return `${STORAGE_KEY_PREFIX}${platform}:${conversationId}`;
 }
 
-/** 从 `turn-3-block-2` 这类 id 中解析排序用的 (turnIndex, blockIndex) */
-export function parseItemOrder(id: string): { turnIndex: number; blockIndex: number } {
-  const match = id.match(/^turn-(\d+)-block-(\d+)$/);
-  if (!match) return { turnIndex: Number.MAX_SAFE_INTEGER, blockIndex: Number.MAX_SAFE_INTEGER };
-  return { turnIndex: Number(match[1]), blockIndex: Number(match[2]) };
+/**
+ * 从 `turn-3-block-2`（整段）或 `turn-3-block-2::r12-30`（拖动摘录）这类 id 中解析排序用的位置。
+ * 同一块内整段在前，拖动摘录按起始字符位置排序。
+ */
+export function parseItemOrder(id: string): { turnIndex: number; blockIndex: number; rangeStart: number } {
+  const match = id.match(/^turn-(\d+)-block-(\d+)(?:::r(\d+)-(\d+))?$/);
+  if (!match) return { turnIndex: Number.MAX_SAFE_INTEGER, blockIndex: Number.MAX_SAFE_INTEGER, rangeStart: Number.MAX_SAFE_INTEGER };
+  return {
+    turnIndex: Number(match[1]),
+    blockIndex: Number(match[2]),
+    rangeStart: match[3] !== undefined ? Number(match[3]) : -1,
+  };
 }
 
-/** 按对话顺序（轮次 → 块序号）排序；顺序与勾选先后无关，始终还原原文脉络 */
+/** 按对话顺序（轮次 → 块序号 → 摘录起点）排序；顺序与勾选先后无关，始终还原原文脉络 */
 export function sortItems(items: SelectedItem[]): SelectedItem[] {
   return [...items].sort((a, b) => {
     const oa = parseItemOrder(a.id);
     const ob = parseItemOrder(b.id);
     if (oa.turnIndex !== ob.turnIndex) return oa.turnIndex - ob.turnIndex;
     if (oa.blockIndex !== ob.blockIndex) return oa.blockIndex - ob.blockIndex;
+    if (oa.rangeStart !== ob.rangeStart) return oa.rangeStart - ob.rangeStart;
     return a.selected_at - b.selected_at;
   });
 }

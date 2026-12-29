@@ -1,6 +1,6 @@
 {
   "name": "thought-distill",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "description": "采思（ThoughtDistill）- 在 ChatGPT / Gemini 对话中按段落 / 句子勾选干货、添加批注，并导出严格保真的 Markdown 笔记或 Agent 任务包，或直接发送任务到 WorkBuddy / DSH。",
   "license": "MIT",

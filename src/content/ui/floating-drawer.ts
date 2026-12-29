@@ -819,7 +819,7 @@ export class FloatingDrawer {
     this.fabWrap.classList.toggle('is-selecting', view.selecting);
     this.fabStart.disabled = !hasBlocks;
     this.fabStart.title = hasBlocks
-      ? '进入选择模式：直接点击段落或某一句即可选取'
+      ? '进入选择模式：点击选整段，拖动选中文字只选那一部分'
       : '当前页面未识别到可选取的对话内容，可打开面板查看诊断';
     this.selectedStat.textContent = `已选 ${count} 段`;
     this.annotStat.textContent = `${view.annotationCount} 条批注`;
@@ -917,7 +917,7 @@ export class FloatingDrawer {
       const desc = document.createElement('div');
       desc.className = 'empty-desc';
       desc.textContent =
-        '点击右下角「开始选择」进入选择模式，直接点击段落或某一句即可选取；勾选后可添加批注，再一键导出或发送到 WorkBuddy / DSH。';
+        '点击右下角「开始选择」进入选择模式：点击段落选整段，按住拖动选中文字则只选那一部分；勾选后可添加批注，再一键导出或发送到 WorkBuddy / DSH。';
       empty.append(icon, title, desc);
 
       // 当前页面一个内容块都没识别到时，给出排查入口（复制诊断信息）
@@ -964,7 +964,8 @@ export class FloatingDrawer {
 
     const meta = document.createElement('span');
     meta.className = 'card-meta';
-    meta.textContent = `第 ${item.turn_index} 轮 · ${ROLE_LABELS[item.role] ?? item.role} · ${TYPE_LABELS[item.type] ?? item.type}`;
+    const isRange = typeof item.range_start === 'number' && typeof item.range_end === 'number';
+    meta.textContent = `第 ${item.turn_index} 轮 · ${ROLE_LABELS[item.role] ?? item.role} · ${TYPE_LABELS[item.type] ?? item.type}${isRange ? ' · 摘录' : ''}`;
 
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -1128,7 +1129,7 @@ export class FloatingDrawer {
     );
     const fabStart = h(
       'button',
-      { class: 'fab-start', type: 'button', title: '进入选择模式：直接点击段落或某一句即可选取' },
+      { class: 'fab-start', type: 'button', title: '进入选择模式：点击选整段，拖动选中文字只选那一部分' },
       selectIcon(),
       h('span', {}, '开始选择'),
     );
@@ -1190,7 +1191,7 @@ export class FloatingDrawer {
           class: 'select-toggle',
           type: 'button',
           'aria-pressed': 'false',
-          title: '进入选择模式后，直接点击段落或某一句即可选取',
+          title: '进入选择模式后，点击选整段，拖动选中文字只选那一部分',
         },
         selectIcon(),
         h('span', { class: 'select-toggle-text' }, '开始选择段落'),
@@ -1277,7 +1278,7 @@ export class FloatingDrawer {
       'div',
       { class: 'select-hint', role: 'status', 'aria-live': 'polite' },
       h('b', {}, '选择模式'),
-      ' · 点击段落或某一句即可选取 · 点右下角「完成」查看并导出，Esc 取消',
+      ' · 点击选整段，拖动选中文字只选那一部分 · 点右下角「完成」查看并导出，Esc 取消',
     );
     frag.appendChild(hint);
 

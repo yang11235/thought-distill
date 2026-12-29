@@ -1033,6 +1033,154 @@ async function main(): Promise<void> {
     await check('新布局：单元/角色识别 / 行块拆分 / data-d-block 语义块 / CodeMirror 代码 / 公式 / 表格 / 点击选取 / 诊断落盘', () => undefined);
   }
 
+  console.log('\n[13] 拖动选取：只选中拖过的文字（不选整段）');
+  {
+    const MouseEv = (window as unknown as { MouseEvent: typeof MouseEvent }).MouseEvent;
+    const dragOn = (el: Element, range: Range): void => {
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const fire = (type: string, x: number): void => {
+        el.dispatchEvent(new MouseEv(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: 20 }));
+      };
+      fire('mousedown', 10);
+      fire('mousemove', 80);
+      fire('mouseup', 80);
+    };
+
+    storageMap.clear();
+    setupDom(CHATGPT_HTML, 'https://chatgpt.com/c/conv-chatgpt-1');
+    const adapter = new ChatGPTAdapter();
+    const { drawer, fake } = createFakeDrawer();
+    const engine = new SelectionEngine({ adapter, drawer });
+    await engine.init();
+    engine.startSelecting();
+
+    const target = Array.from(document.querySelectorAll<HTMLElement>('.markdown p')).find((p) => p.textContent?.startsWith('筛选后'))!;
+    const blockId = target.dataset.tdBlockId!;
+    assert.ok(blockId, '目标段落应有块 id');
+    const full = target.textContent!;
+    const start = full.indexOf('仅占约 30%');
+    const end = start + '仅占约 30%'.length;
+    const firstText = target.firstChild as Text;
+    const makeRange = (s: number, e: number): Range => {
+      const range = document.createRange();
+      range.setStart(firstText, s);
+      range.setEnd(firstText, e);
+      return range;
+    };
+
+    dragOn(target, makeRange(start, end));
+    assert.equal(fake.view?.items.length, 1, '拖动后应只生成一条摘录');
+    const rangeItem = fake.view!.items[0];
+    assert.equal(rangeItem.id, `${blockId}::r${start}-${end}`);
+    assert.equal(rangeItem.content_md, '仅占约 30%');
+    assert.equal(rangeItem.type, 'paragraph');
+    assert.equal(rangeItem.role, 'assistant');
+    assert.equal(rangeItem.turn_index, 2);
+    assert.equal(rangeItem.range_start, start);
+    assert.equal(rangeItem.range_end, end);
+    assert.equal(window.getSelection()?.rangeCount ?? 0, 0, '原生选区应已清除，由覆盖层高亮接管');
+    assert.equal(document.querySelectorAll('.td-range-group').length, 1);
+    assert.equal(document.querySelectorAll(`.td-controls[data-td-for="${rangeItem.id}"]`).length, 1);
+
+    // 拖动结束后浏览器补发的 click 被忽略，不会误切整段
+    target.dispatchEvent(new MouseEv('click', { bubbles: true, cancelable: true, button: 0, clientX: 80, clientY: 20 }));
+    assert.equal(fake.view?.items.length, 1);
+    assert.ok(!fake.view!.items.some((item) => item.id === blockId));
+
+    // 导出只含拖选文字，不含整段其余内容
+    const clean = engine.buildExport('clean')!;
+    assert.ok(clean.text.includes('仅占约 30%'));
+    assert.ok(!clean.text.includes('筛选后'));
+    assert.ok(!clean.text.includes('严格保真'));
+
+    // 批注写在摘录片段上，Agent Pack 带出
+    engine.setAnnotation(rangeItem.id, '只保留数字结论', 'drawer');
+    const pack = engine.buildExport('agent-pack')!;
+    assert.ok(pack.text.includes('### 片段 1（第 2 轮 · assistant · paragraph）\n仅占约 30%'));
+    assert.ok(pack.text.includes('> **批注/指令**：只保留数字结论'));
+
+    // 整段已选时拖动其中一部分：整段被替换为拖选部分
+    engine.removeItems([rangeItem.id]);
+    engine.toggleBlock(blockId);
+    assert.equal(fake.view?.items.length, 1);
+    assert.equal(fake.view?.items[0].id, blockId);
+    dragOn(target, makeRange(start, end));
+    assert.equal(fake.view?.items.length, 1);
+    assert.equal(fake.view?.items[0].id, `${blockId}::r${start}-${end}`);
+    assert.ok(!fake.view!.items.some((item) => item.id === blockId));
+
+    // 再次拖动重叠区间：旧摘录被新摘录替换
+    const overlapStart = full.indexOf('30%，但需要');
+    dragOn(target, makeRange(overlapStart, overlapStart + '30%，但需要'.length));
+    assert.equal(fake.view?.items.length, 1);
+    assert.equal(fake.view?.items[0].content_md, '30%，但需要');
+
+    // 全选本条：整条选中并移除该轮部分摘录；再点取消本条清空
+    document.querySelector<HTMLElement>('.td-turn-actions[data-td-turn="2"] .td-turn-btn')!.click();
+    assert.ok(fake.view!.items.length >= 10);
+    assert.ok(fake.view!.items.every((item) => !item.id.includes('::r')), '全选本条后不应残留部分摘录');
+    assert.ok(fake.view!.items.every((item) => item.id.startsWith('turn-2-block-') && item.turn_index === 2));
+    document.querySelector<HTMLElement>('.td-turn-actions[data-td-turn="2"] .td-turn-btn')!.click();
+    assert.equal(fake.view?.items.length, 0);
+
+    // 行块（<br> 分点）：拖动某一行中的一部分文字，只摘录该部分并归属对应行块
+    storageMap.clear();
+    setupDom(CHATGPT_RICH_HTML, 'https://chatgpt.com/c/conv-rich-1');
+    const rich = createFakeDrawer();
+    const richEngine = new SelectionEngine({ adapter: new ChatGPTAdapter(), drawer: rich.drawer });
+    await richEngine.init();
+    richEngine.startSelecting();
+    const lineP = Array.from(document.querySelectorAll<HTMLElement>('.markdown p')).find((p) => p.textContent?.startsWith('总览'))!;
+    const strong = lineP.querySelector('strong')!;
+    const afterStrong = strong.nextSibling as Text;
+    const lineRange = document.createRange();
+    lineRange.setStart(strong.firstChild as Text, 0);
+    lineRange.setEnd(afterStrong, 3);
+    dragOn(lineP, lineRange);
+    assert.equal(rich.fake.view?.items.length, 1);
+    const lineItem = rich.fake.view!.items[0];
+    const lineFull = lineP.textContent!;
+    const lineStart = lineFull.indexOf('框选关键句');
+    assert.equal(lineItem.content_md, '框选关键句');
+    assert.equal(lineItem.id, `turn-2-block-2::r${lineStart}-${lineStart + 5}`, '应归属第一点所在的行块');
+    richEngine.clearAll();
+
+    // 跨块拖动：按块拆成多条摘录
+    const points = Array.from(document.querySelectorAll<HTMLElement>('.points > div'));
+    const crossRange = document.createRange();
+    crossRange.setStart(points[0].firstChild as Text, 0);
+    crossRange.setEnd(points[1].firstChild as Text, 4);
+    dragOn(points[0], crossRange);
+    assert.equal(rich.fake.view?.items.length, 2);
+    assert.equal(rich.fake.view!.items[0].content_md, '要点 A：保留原句');
+    assert.ok(rich.fake.view!.items[1].content_md.startsWith('要点 B'));
+    richEngine.clearAll();
+
+    // 双击选词：同样按部分摘录处理，不切换整段
+    const adj = Array.from(document.querySelectorAll<HTMLElement>('.markdown p')).find((p) => p.textContent?.startsWith('相邻句一'))!;
+    const adjText = adj.firstChild as Text;
+    const wordRange = document.createRange();
+    wordRange.setStart(adjText, 5);
+    wordRange.setEnd(adjText, 9);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(wordRange);
+    adj.dispatchEvent(new MouseEv('dblclick', { bubbles: true, cancelable: true, button: 0 }));
+    assert.equal(rich.fake.view?.items.length, 1);
+    assert.equal(rich.fake.view!.items[0].content_md, '相邻句二');
+    assert.ok(rich.fake.view!.items[0].id.includes('::r'));
+
+    // 移除摘录片段后覆盖层高亮与控件同步清理
+    richEngine.removeItems([rich.fake.view!.items[0].id]);
+    assert.equal(rich.fake.view?.items.length, 0);
+    assert.equal(document.querySelectorAll('.td-range-group').length, 0);
+    assert.equal(document.querySelectorAll('.td-controls[data-td-for*="::r"]').length, 0);
+
+    await check('拖动选部分文字：只导出拖选内容 / 替换整段 / 重叠替换 / 行块归属 / 跨块拆分 / 双击选词 / 全选清理 / 移除清理', () => undefined);
+  }
+
   console.log(`\n全部通过：${passed} 组断言。\n`);
 }
 

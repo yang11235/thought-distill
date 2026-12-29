@@ -53,6 +53,7 @@ const ROUTES: Record<string, string> = {
   'chatgpt.com/c/e2e-rich': CHATGPT_RICH_HTML,
   'chatgpt.com/c/e2e-scroll': CHATGPT_SCROLL_HTML,
   'chatgpt.com/c/e2e-new-layout': CHATGPT_NEW_HTML,
+  'chatgpt.com/c/e2e-drag': CHATGPT_HTML,
   'gemini.google.com/app/e2e-gemini-1': GEMINI_HTML,
   'gemini.google.com/app/e2e-gemini-2': GEMINI_CONV_2_HTML,
 };
@@ -419,8 +420,10 @@ const profileDir = mkdtempSync(join(tmpdir(), 'td-e2e-profile-'));
 const downloadRoot = mkdtempSync(join(tmpdir(), 'td-e2e-downloads-'));
 const dlChatgpt = join(downloadRoot, 'chatgpt');
 const dlGemini = join(downloadRoot, 'gemini');
+const dlDrag = join(downloadRoot, 'drag');
 mkdirSync(dlChatgpt, { recursive: true });
 mkdirSync(dlGemini, { recursive: true });
+mkdirSync(dlDrag, { recursive: true });
 if (!existsSync(docsDir)) mkdirSync(docsDir, { recursive: true });
 
 const browser = await puppeteer.launch({
@@ -1539,8 +1542,118 @@ try {
     );
   }
 
+  // ============================================================ 拖动选取
+  section('13. 拖动选取：只选中拖过的文字（不选整段）');
+  await page.goto('https://chatgpt.com/c/e2e-drag', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.td-overlay .td-check', { timeout: 8000 });
+  await ensureSelecting(page);
+  {
+    const scrollToText = async (needle: string): Promise<void> => {
+      await page.evaluate((text) => {
+        const p = Array.from(document.querySelectorAll<HTMLElement>('.markdown p')).find((el) => (el.textContent ?? '').includes(text));
+        p?.scrollIntoView({ block: 'center' });
+      }, needle);
+      await sleep(120);
+    };
+    const textRangePoint = async (needle: string): Promise<{ x1: number; x2: number; y: number } | null> =>
+      page.evaluate((text) => {
+        const p = Array.from(document.querySelectorAll<HTMLElement>('.markdown p')).find((el) => (el.textContent ?? '').includes(text));
+        if (!p) return null;
+        const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node) {
+          const idx = (node.textContent ?? '').indexOf(text);
+          if (idx >= 0) {
+            const range = document.createRange();
+            range.setStart(node, idx);
+            range.setEnd(node, idx + text.length);
+            const box = range.getBoundingClientRect();
+            if (box.width > 0 && box.height > 0) {
+              return { x1: box.left + 0.5, x2: box.right - 0.5, y: box.top + box.height / 2 };
+            }
+          }
+          node = walker.nextNode();
+        }
+        return null;
+      }, needle);
+    const dragSelectText = async (needle: string): Promise<void> => {
+      await scrollToText(needle);
+      const pt = await textRangePoint(needle);
+      if (!pt) throw new Error('找不到要拖选的文字：' + needle);
+      await page.mouse.move(pt.x1, pt.y);
+      await page.mouse.down();
+      await page.mouse.move((pt.x1 + pt.x2) / 2, pt.y, { steps: 6 });
+      await page.mouse.move(pt.x2, pt.y, { steps: 6 });
+      await page.mouse.up();
+      await sleep(280);
+    };
+
+    // 1) 拖动选中段落里的“仅占约 30%”
+    await dragSelectText('仅占约 30%');
+    await waitSelected(page, 1, '拖动后生成一条摘录');
+    const markInfo = await page.evaluate(() => {
+      const groups = Array.from(document.querySelectorAll<HTMLElement>('.td-range-group'));
+      const rects = groups.flatMap((g) => Array.from(g.querySelectorAll<HTMLElement>('.td-range-rect')));
+      const controls = Array.from(document.querySelectorAll<HTMLElement>('.td-overlay .td-controls')).filter((el) =>
+        (el.dataset.tdFor ?? '').includes('::r'),
+      );
+      return {
+        groups: groups.length,
+        rects: rects.length,
+        visible: rects.filter((r) => r.getBoundingClientRect().width > 1 && r.getBoundingClientRect().height > 1).length,
+        controls: controls.length,
+      };
+    });
+    check(
+      '拖动摘录在覆盖层显示高亮（按行矩形）与独立控件',
+      markInfo.groups === 1 && markInfo.rects >= 1 && markInfo.visible >= 1 && markInfo.controls === 1,
+      JSON.stringify(markInfo),
+    );
+    {
+      const s = await getShadow(page);
+      const card = s.cards[0];
+      check(
+        '拖动只选中拖过的文字，而不是整个段落',
+        Boolean(card) && card.id.includes('::r') && card.content.includes('仅占约 30%') && !card.content.includes('筛选后') && !card.content.includes('严格保真'),
+        JSON.stringify(card),
+      );
+      check('抽屉卡片标记为「摘录」', (card?.meta ?? '').includes('摘录'), card?.meta);
+      await page.screenshot({ path: join(docsDir, 'e2e-drag.png') });
+    }
+
+    // 2) 打开抽屉查看导出（Clean MD 只含拖选文字）
+    await openDrawer(page);
+    await sleep(200);
+    await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dlDrag, eventsEnabled: true });
+    await shadowClick(page, '.export-row button[data-action="download"][data-mode="clean"]');
+    const cleanFile = await waitForDownload(dlDrag, /-clean.md$/);
+    check('拖动摘录导出 Clean MD 只含拖选文字', cleanFile.content.includes('仅占约 30%') && !cleanFile.content.includes('筛选后') && !cleanFile.content.includes('严格保真'));
+    await sleep(420);
+    await shadowClick(page, '.close-btn');
+    await waitUntil(async () => !(await getShadow(page)).drawerOpen, '关闭拖动摘录抽屉');
+    await sleep(320);
+
+    // 3) 整段已选时再拖动其中一部分：整段被替换为拖选部分
+    await ensureSelecting(page);
+    const blockId = await page.evaluate(() => {
+      const p = Array.from(document.querySelectorAll<HTMLElement>('.markdown p')).find((el) => (el.textContent ?? '').startsWith('筛选后'));
+      return p?.dataset.tdBlockId ?? '';
+    });
+    await clickTextNode(page, '筛选后');
+    await waitSelected(page, 2, '点击整段（整段 + 已有摘录）');
+    await dragSelectText('仅占约 30%');
+    await waitSelected(page, 1, '拖动后整段被替换为拖选部分');
+    const afterReplace = await getShadow(page);
+    check(
+      '整段已选时拖动其中一部分：整段替换为拖选部分',
+      afterReplace.cards.length === 1 && afterReplace.cards[0].id.includes('::r') && !(await page.$eval('.td-mark[data-td-for="' + blockId + '"]', (el) => el.classList.contains('td-selected'))),
+      JSON.stringify(afterReplace.cards),
+    );
+    await exitSelecting(page);
+  }
+
   // ============================================================ 页面错误
-  section('13. 运行时健康检查');
+  section('14. 运行时健康检查');
   check('全程无未捕获的页面脚本错误', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (error) {
   failures.push(`E2E 流程中断：${String(error)}`);
